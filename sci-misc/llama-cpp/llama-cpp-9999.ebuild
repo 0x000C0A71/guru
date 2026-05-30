@@ -12,12 +12,20 @@ TINY_LLAMAS_COMMIT="99dd1a73db5a37100bd4ae633f4cfce6560e1567"
 DESCRIPTION="Port of Facebook's LLaMA model in C/C++"
 HOMEPAGE="https://github.com/ggml-org/llama.cpp"
 
+UI_ASSETS=( index.html bundle.js bundle.css loading.html )
+UI_ASSET_BUCKET="https://huggingface.co/buckets/ggml-org/llama-ui"
+
 if [[ ${PV} == *9999* ]]; then
 	inherit git-r3
 	EGIT_REPO_URI="https://github.com/ggml-org/llama.cpp.git"
 else
 	MY_PV="b${PV#0_pre}"
 	SRC_URI="https://github.com/ggml-org/llama.cpp/archive/refs/tags/${MY_PV}.tar.gz -> ${P}.tar.gz"
+	for asset in "${UI_ASSETS[@]}"; do
+		SRC_URI+="
+			webui? ( ${UI_ASSET_BUCKET}/resolve/${MY_PV}/${asset}?download=true -> ${P}-uiasset-${asset} )
+		"
+	done
 	S="${WORKDIR}/llama.cpp-${MY_PV}"
 	KEYWORDS="~amd64"
 fi
@@ -34,7 +42,7 @@ SLOT="0"
 CPU_FLAGS_X86=( avx avx2 f16c )
 
 # wwma USE explained here: https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md#hip
-IUSE="curl openblas +openmp blis rocm cuda opencl openssl vulkan flexiblas wmma examples"
+IUSE="curl openblas +openmp blis rocm cuda opencl openssl vulkan flexiblas wmma examples webui"
 
 REQUIRED_USE="
 	?? (
@@ -78,6 +86,9 @@ RDEPEND="${CDEPEND}
 	vulkan? ( media-libs/vulkan-loader )
 "
 BDEPEND="media-libs/shaderc"
+if [[ ${PV} == *9999* ]]; then
+	BDEPEND+=" webui? ( net-libs/nodejs[npm] ) "
+fi
 
 pkg_setup() {
 	if use rocm; then
@@ -86,6 +97,27 @@ pkg_setup() {
 			if ! linux_chkconfig_present HSA_AMD_SVM; then
 				ewarn "To use ROCm/HIP, you need to have HSA_AMD_SVM option enabled in your kernel."
 			fi
+		fi
+	fi
+}
+
+src_unpack() {
+	if [[ ${PV} == *9999* ]]; then
+		git-r3_src_unpack
+
+		if use webui; then
+			cd "${S}/tools/ui/"
+			npm install || die "npm install failed"
+		fi
+
+	else
+		default_src_unpack
+
+		if use webui; then
+			mkdir -p "${S}/build/tools/ui/dist" || die
+			for asset in "${UI_ASSETS[@]}"; do
+				ln -s "${DISTDIR}/${P}-uiasset-${asset}" "${S}/build/tools/ui/dist/${asset}" || die
+			done
 		fi
 	fi
 }
@@ -102,7 +134,7 @@ src_prepare() {
 
 src_configure() {
 	local mycmakeargs=(
-		-DLLAMA_BUILD_WEBUI=OFF
+		-DLLAMA_BUILD_WEBUI=$(usex webui)
 		-DLLAMA_BUILD_TESTS=OFF
 		-DLLAMA_BUILD_EXAMPLES=$(usex examples)
 		-DLLAMA_BUILD_SERVER=ON
